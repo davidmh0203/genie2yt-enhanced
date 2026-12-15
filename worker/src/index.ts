@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { fetchGenieHtml } from './utils/fetchGenieHtml';
+import { normalizeGenieUrl, validateSelectedSongs } from './utils/playlistInput';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import type { Env } from './types';
@@ -27,24 +29,14 @@ app.get('/health', (c) => {
 // Parse Genie playlist
 app.post('/api/parse-genie', async (c) => {
   try {
-    const { url } = await c.req.json();
+    const body = await c.req.json();
+    const url = normalizeGenieUrl(body.url);
 
-    if (!url || !url.includes('genie.co.kr')) {
+    if (!url) {
       return c.json({ error: 'Invalid Genie Music URL' }, 400);
     }
 
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-      },
-    });
-
-    if (!response.ok) {
-      return c.json({ error: 'Failed to fetch playlist from Genie Music' }, 400);
-    }
-
-    const html = await response.text();
+    const html = await fetchGenieHtml(url);
     const parser = new GenieParser();
     const songs = parser.parse(html);
     const title = parser.extractTitle(html);
@@ -56,7 +48,7 @@ app.post('/api/parse-genie', async (c) => {
     return c.json({ songs, totalCount: songs.length, title });
   } catch (error) {
     Logger.error('Parse genie error', { error: error instanceof Error ? error.message : String(error) });
-    return c.json({ error: 'Internal server error' }, 500);
+    return c.json({ error: error instanceof Error ? error.message : '목록을 불러오지 못했어요.' }, 502);
   }
 });
 
@@ -93,15 +85,29 @@ app.post('/api/search-youtube', async (c) => {
 // Convert playlist
 app.post('/api/convert', async (c) => {
   try {
-    const { url, playlistTitle, accessToken, email } = await c.req.json();
+    const body = await c.req.json();
+    const { playlistTitle, accessToken } = body;
+    const url = normalizeGenieUrl(body.url);
+    let selectedSongs;
+    try { selectedSongs = validateSelectedSongs(body.songs); }
+    catch(error) { return c.json({ error: error instanceof Error ? error.message : '곡 정보를 확인해주세요.' }, 400); }
+    if(playlistTitle !== undefined && (typeof playlistTitle !== 'string' || playlistTitle.length>150)) return c.json({error:'재생목록 이름은 150자 이내로 입력해주세요.'},400);
 
-    if (!url || !url.includes('genie.co.kr')) {
+    if (!url) {
       return c.json({ error: 'Invalid Genie Music URL' }, 400);
     }
 
     if (!accessToken) {
       return c.json({ error: 'No access token provided' }, 401);
     }
+
+    const identityResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!identityResponse.ok) return c.json({error:'Google 연결을 다시 확인해주세요.'},401);
+    const identity = await identityResponse.json() as { email?: string; email_verified?: boolean };
+    if (!identity.email || identity.email_verified === false) return c.json({error:'Google 이메일 접근을 허용해주세요.'},401);
+    const email = identity.email;
 
     // 사용자 관리
     const userRepo = new UserRepository(c.env.DB);
@@ -129,7 +135,7 @@ app.post('/api/convert', async (c) => {
     );
 
     // 변환 실행
-    const result = await converter.convert(url, playlistTitle);
+    const result = await converter.convert(url, playlistTitle, true, selectedSongs);
 
     // userId를 응답에 추가
     return c.json({

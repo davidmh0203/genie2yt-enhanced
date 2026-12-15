@@ -14,6 +14,7 @@ const buttonVariants = cva(
         ghost: 'hover:bg-gray-100',
       },
       size: {
+        icon: 'h-10 w-10 p-0',
         default: 'h-9 px-4 py-2',
         sm: 'h-8 px-3 text-xs',
         lg: 'h-10 px-6',
