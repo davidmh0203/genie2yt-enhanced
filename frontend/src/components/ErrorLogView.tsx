@@ -14,7 +14,8 @@ export function ErrorLogView({ userId }: ErrorLogViewProps) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    loadErrors();
+    if (userId) void loadErrors();
+    else setLogs([]);
   }, [userId]);
 
   const loadErrors = async () => {
@@ -30,6 +31,8 @@ export function ErrorLogView({ userId }: ErrorLogViewProps) {
       setLoading(false);
     }
   };
+
+  if (!userId) return <div className="surface source-panel"><p className="muted">Google 연결 후 내 실패 기록을 확인할 수 있어요.</p></div>;
 
   return (
     <div className="bg-white/90 rounded-2xl shadow-lg p-8 border border-purple-100/70">

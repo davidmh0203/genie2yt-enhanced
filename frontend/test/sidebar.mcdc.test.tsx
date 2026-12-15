@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { SidebarProvider, useSidebar } from '../src/components/ui/sidebar';
 import React from 'react';
 
@@ -27,7 +27,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
       // 이벤트가 처리되는지 확인
       // 실제 구현에서는 preventDefault가 호출되어야 함
       const preventDefaultSpy = jest.spyOn(event, 'preventDefault');
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       // preventDefault가 호출되었는지 확인 (실제 구현에 따라 다를 수 있음)
       // MCDC 테스트 목적: 조건 조합이 올바르게 테스트되는지 확인
@@ -49,7 +49,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: true,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       expect(event.key).toBe('b');
       expect(event.ctrlKey).toBe(true);
@@ -69,7 +69,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: true,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       expect(event.key).toBe('b');
       expect(event.metaKey).toBe(true);
@@ -90,7 +90,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: false,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       // metaKey와 ctrlKey가 모두 false이면 toggleSidebar가 호출되지 않아야 함
       expect(event.key).toBe('b');
@@ -112,7 +112,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: false,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       // key가 'b'가 아니면 toggleSidebar가 호출되지 않아야 함
       expect(event.key).toBe('a');
@@ -133,7 +133,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: true,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       expect(event.key).toBe('a');
       expect(event.ctrlKey).toBe(true);
@@ -153,7 +153,7 @@ describe('TC-11: sidebar - MCDC Test', () => {
         ctrlKey: false,
       });
 
-      window.dispatchEvent(event);
+      act(() => window.dispatchEvent(event));
 
       expect(event.key).toBe('a');
       expect(event.metaKey).toBe(false);

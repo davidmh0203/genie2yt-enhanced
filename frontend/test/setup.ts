@@ -31,3 +31,6 @@ Object.defineProperty(globalThis, 'import', {
   },
   writable: true,
 });
+
+// Browser configuration is provided explicitly in unit tests.
+jest.mock('../src/utils/env', () => ({ env: { apiBaseUrl: 'http://localhost:8787', googleClientId: 'test-client-id' } }));

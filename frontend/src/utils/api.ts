@@ -1,164 +1,50 @@
-// API 엔드포인트 설정
-const API_BASE_URL = import.meta.env.VITE_CLOUDFLARE_WORKER_BASE_URL || import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001';
+import { env } from './env';
+const API_BASE_URL = env.apiBaseUrl.replace(/\/$/, '');
 
-export interface Song {
-  title: string;
-  artist: string;
-  album?: string;
-  albumImage?: string;
-  youtubeUrl?: string;
-}
-
+export interface Song { title: string; artist: string; album?: string; albumImage?: string; youtubeUrl?: string; }
+export interface ConversionItem { songIndex: number; title: string; artist: string; success: boolean; videoId?: string; videoTitle?: string; error?: string; }
 export interface ConversionResult {
-  logId: number;
-  playlistId: string;
-  playlistUrl: string;
-  successCount: number;
-  failCount: number;
-  totalCount: number;
-  processingTimeMs: number;
-  userId?: number;
+  logId: number; playlistId: string; playlistUrl: string; successCount: number; failCount: number;
+  totalCount: number; processingTimeMs: number; userId?: number; items?: ConversionItem[]; warning?: string;
 }
-
 export interface ConvertLog {
-  log_id: number;
-  user_id: number;
-  src_playlist: string;
-  dest_playlist?: string;
-  playlist_title?: string;
-  success_count: number;
-  fail_count: number;
-  total_count: number;
-  error_msg?: string;
-  processing_time_ms?: number;
-  created_at: string;
+  log_id: number; user_id: number; src_playlist: string; dest_playlist?: string; playlist_title?: string;
+  success_count: number; fail_count: number; total_count: number; error_msg?: string; processing_time_ms?: number; created_at: string;
 }
-
 export interface ConvertLogItem {
-  item_id: number;
-  log_id: number;
-  song_title: string;
-  song_artist: string;
-  matched_video_id?: string;
-  matched_video_title?: string;
-  confidence?: number;
-  match_strategy?: string;
-  is_success: number;
-  error_msg?: string;
-  created_at: string;
+  item_id: number; log_id: number; song_title: string; song_artist: string; matched_video_id?: string; matched_video_title?: string;
+  confidence?: number; match_strategy?: string; is_success: number; error_msg?: string; created_at: string;
 }
-
+async function request<T>(path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response=await fetch(`${API_BASE_URL}${path}`, body===undefined?undefined:{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+  } catch { throw new Error('서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해주세요.'); }
+  let data: any;
+  try { data=await response.json(); }
+  catch { throw new Error('서버 응답을 읽지 못했어요. 잠시 후 다시 시도해주세요.'); }
+  if(!response.ok) {
+    if(response.status===401) throw new Error('Google 연결이 만료됐어요. 다시 로그인해주세요.');
+    if(response.status===429) throw new Error('요청이 많아 잠시 쉬어야 해요. 잠시 후 다시 시도해주세요.');
+    throw new Error(data.details || data.error || '요청을 처리하지 못했어요. 잠시 후 다시 시도해주세요.');
+  }
+  return data;
+}
 export const api = {
-  async parseGenie(url: string): Promise<{ songs: Song[]; totalCount: number; title?: string }> {
-    const response = await fetch(`${API_BASE_URL}/api/parse-genie`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ url }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to parse Genie playlist');
-    }
-
-    return response.json();
+  parseGenie: (url:string) => request<{songs:Song[];totalCount:number;title?:string}>('/api/parse-genie',{url}),
+  searchYouTube: (query:string,accessToken:string) => request<{videoId:string;title:string}>('/api/search-youtube',{query,accessToken}),
+  convert: (url:string,playlistTitle:string|undefined,accessToken:string,email?:string,songs?:Song[]) =>
+    request<ConversionResult>('/api/convert',{url,playlistTitle,accessToken,email,...(songs?{songs}:{})}),
+  getHistory: (userId:number,limit=50,offset=0) =>
+    request<{logs:ConvertLog[];total:number}>(`/api/history?userId=${userId}&limit=${limit}&offset=${offset}`),
+  getErrors: (userId?:number,limit=50) =>
+    request<{logs:ConvertLog[];total:number}>(`/api/errors?${userId?`userId=${userId}&`:''}limit=${limit}`),
+  async getUserByEmail(email:string):Promise<{userId:number}|null> {
+    try { return await request<{userId:number}>(`/api/user?email=${encodeURIComponent(email)}`); }
+    catch (error) { if(error instanceof Error && error.message==='User not found') return null; throw error; }
   },
-
-  async searchYouTube(query: string, accessToken: string): Promise<{ videoId: string; title: string }> {
-    const response = await fetch(`${API_BASE_URL}/api/search-youtube`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ query, accessToken }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to search YouTube');
-    }
-
-    return response.json();
-  },
-
-  async convert(
-    url: string,
-    playlistTitle: string | undefined,
-    accessToken: string,
-    email?: string
-  ): Promise<ConversionResult> {
-    const response = await fetch(`${API_BASE_URL}/api/convert`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ url, playlistTitle, accessToken, email }),
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || error.details || 'Failed to convert playlist');
-    }
-
-    return response.json();
-  },
-
-  async getHistory(userId: number, limit: number = 50, offset: number = 0): Promise<{ logs: ConvertLog[]; total: number }> {
-    const response = await fetch(`${API_BASE_URL}/api/history?userId=${userId}&limit=${limit}&offset=${offset}`);
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to get history');
-    }
-
-    return response.json();
-  },
-
-  async getErrors(userId?: number, limit: number = 50): Promise<{ logs: ConvertLog[]; total: number }> {
-    const url = userId
-      ? `${API_BASE_URL}/api/errors?userId=${userId}&limit=${limit}`
-      : `${API_BASE_URL}/api/errors?limit=${limit}`;
-
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to get errors');
-    }
-
-    return response.json();
-  },
-
-  async getUserByEmail(email: string): Promise<{ userId: number } | null> {
-    const response = await fetch(`${API_BASE_URL}/api/user?email=${encodeURIComponent(email)}`);
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        return null; // 사용자가 없음 (첫 로그인)
-      }
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to get user');
-    }
-
-    return response.json();
-  },
-
-  async getConvertLogItems(logId: number): Promise<{ items: ConvertLogItem[]; total: number }> {
-    const response = await fetch(`${API_BASE_URL}/api/convert-log/${logId}/items`);
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to get convert log items');
-    }
-
-    return response.json();
-  },
+  getConvertLogItems: (logId:number) => request<{items:ConvertLogItem[];total:number}>(`/api/convert-log/${logId}/items`),
 };
-
-
-
-
-
 

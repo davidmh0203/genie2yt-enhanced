@@ -36,14 +36,14 @@ export class YouTubeAdapter {
         const res = await fetch(url, { headers });
         if (!res.ok) {
           const errorText = await res.text();
-          throw new Error(`YouTube API error: ${res.status} ${errorText}`);
+          throw Object.assign(new Error(`YouTube API error: ${res.status} ${errorText}`), { status: res.status });
         }
         return res;
       },
-      { maxRetries: 3, delays: [1000, 2000, 4000] }
+      { maxRetries: 3, delays: [1000, 2000, 4000], shouldRetry: error => { const status = (error as Error & { status?: number }).status; return status === undefined || status === 429 || status >= 500; } }
     );
 
-    const data = await response.json();
+    const data = await response.json() as { id?: string; items?: Array<{ id: { videoId: string }; snippet: { title: string; thumbnails?: { default?: { url?: string } } } }> };
 
     if (!data.items || data.items.length === 0) {
       return [];
@@ -83,15 +83,16 @@ export class YouTubeAdapter {
 
         if (!res.ok) {
           const errorText = await res.text();
-          throw new Error(`YouTube API error: ${res.status} ${errorText}`);
+          throw Object.assign(new Error(`YouTube API error: ${res.status} ${errorText}`), { status: res.status });
         }
 
         return res;
       },
-      { maxRetries: 3, delays: [1000, 2000, 4000] }
+      { maxRetries: 0, delays: [] }
     );
 
-    const data = await response.json();
+    const data = await response.json() as { id?: string; items?: Array<{ id: { videoId: string }; snippet: { title: string; thumbnails?: { default?: { url?: string } } } }> };
+    if (!data.id) throw new Error('YouTube에서 생성 결과를 확인하지 못했습니다.');
     return data.id;
   }
 
@@ -122,15 +123,16 @@ export class YouTubeAdapter {
 
         if (!res.ok) {
           const errorText = await res.text();
-          throw new Error(`YouTube API error: ${res.status} ${errorText}`);
+          throw Object.assign(new Error(`YouTube API error: ${res.status} ${errorText}`), { status: res.status });
         }
 
         return res;
       },
-      { maxRetries: 3, delays: [1000, 2000, 4000] }
+      { maxRetries: 0, delays: [] }
     );
 
-    const data = await response.json();
+    const data = await response.json() as { id?: string; items?: Array<{ id: { videoId: string }; snippet: { title: string; thumbnails?: { default?: { url?: string } } } }> };
+    if (!data.id) throw new Error('YouTube에서 생성 결과를 확인하지 못했습니다.');
     return data.id;
   }
 }

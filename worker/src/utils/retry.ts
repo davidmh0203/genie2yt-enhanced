@@ -1,5 +1,6 @@
 export interface RetryOptions {
   maxRetries: number;
+  shouldRetry?: (error: Error) => boolean;
   delays: number[]; // 재시도 간격 (ms)
   onRetry?: (error: Error, attempt: number) => void;
 }
@@ -18,6 +19,8 @@ export async function retry<T>(
       return await fn();
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
+
+      if (options.shouldRetry && !options.shouldRetry(lastError)) throw lastError;
 
       if (attempt < options.maxRetries) {
         const delay = options.delays[attempt] || options.delays[options.delays.length - 1];

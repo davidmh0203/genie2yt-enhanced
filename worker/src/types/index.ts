@@ -5,6 +5,7 @@ export interface ParsedSong {
   artist: string;
   album?: string;
   albumImage?: string;
+  youtubeVideoId?: string;
 }
 
 export interface User {
@@ -64,6 +65,8 @@ export interface ConversionResult {
   failCount: number;
   totalCount: number;
   processingTimeMs: number;
+  items?: Array<{ songIndex: number; title: string; artist: string; success: boolean; videoId?: string; videoTitle?: string; error?: string }>;
+  warning?: string;
 }
 
 export interface Env {

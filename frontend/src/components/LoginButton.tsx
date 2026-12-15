@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { env } from '../utils/env';
 
 interface LoginButtonProps {
   onLoginSuccess: (accessToken: string) => void;
@@ -47,16 +48,15 @@ export function LoginButton({ onLoginSuccess, isLoggedIn }: LoginButtonProps) {
     resetAuthFlow();
     setIsLoading(true);
 
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+    const clientId = env.googleClientId;
     const redirectUri = `${window.location.origin}/authorize`;
     const scope = [
       'https://www.googleapis.com/auth/youtube',
-      'https://www.googleapis.com/auth/youtube.force-ssl',
-      'https://www.googleapis.com/auth/youtube.upload',
+      'openid', 'email', 'profile',
     ].join(' ');
 
     if (!clientId) {
-      alert('Google Client ID가 설정되지 않았습니다. .env 파일에 VITE_GOOGLE_CLIENT_ID를 추가해주세요.');
+      alert('지금은 Google 계정 연결을 사용할 수 없어요. 서비스 관리자에게 문의해주세요.');
       setIsLoading(false);
       return;
     }
@@ -85,7 +85,7 @@ export function LoginButton({ onLoginSuccess, isLoggedIn }: LoginButtonProps) {
     popupRef.current = popup;
 
     const handleMessage = (event: MessageEvent<AuthMessage>) => {
-      if (event.origin !== window.location.origin) {
+      if (event.origin !== window.location.origin || event.source !== popupRef.current) {
         return;
       }
 

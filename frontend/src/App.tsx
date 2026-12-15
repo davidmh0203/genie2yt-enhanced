@@ -1,378 +1,204 @@
-import { useState } from 'react';
-import { Button } from './components/ui/button';
-import { Input } from './components/ui/input';
-import { Label } from './components/ui/label';
-import { Alert, AlertDescription } from './components/ui/alert';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from './components/ui/tabs';
-import { Music, Loader2, AlertCircle, Youtube, History, FileX } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowRight, Check, CheckCircle2, AlertCircle, ExternalLink, History, ListMusic, Loader2, Music2, ShieldCheck, Youtube } from 'lucide-react';
 import { LoginButton } from './components/LoginButton';
 import { UserProfile } from './components/UserProfile';
 import { SongList } from './components/SongList';
-import { ProgressDisplay } from './components/ProgressDisplay';
 import { HistoryView } from './components/HistoryView';
 import { ErrorLogView } from './components/ErrorLogView';
-import { api, type Song, type ConversionResult } from './utils/api';
+import { api, type Song, type ConversionResult, type ConversionItem } from './utils/api';
+import { getYouTubeVideoId, normalizeGenieUrl } from './lib/playlistInput';
 
-interface UserProfile {
-  name: string;
-  email?: string;
-  picture?: string;
-  userId?: number;
-}
-
-type ProgressStatus = 'parsing' | 'creating' | 'adding' | 'completed' | 'error';
-
-const getDefaultPlaylistTitle = (count: number) => {
-  const date = new Date().toLocaleDateString('ko-KR');
-  return `지니 플레이리스트 ${count > 0 ? `(${count}곡, ${date})` : ''}`.trim();
-};
+interface Profile { name: string; email?: string; picture?: string; userId?: number; }
+const defaultTitle = () => `지니에서 가져온 음악 · ${new Date().toLocaleDateString('ko-KR')}`;
 
 export default function App() {
-  const [genieUrl, setGenieUrl] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [url, setUrl] = useState('');
+  const [parsedUrl, setParsedUrl] = useState('');
   const [songs, setSongs] = useState<Song[]>([]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [overrides, setOverrides] = useState<Record<number, string>>({});
+  const [title, setTitle] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [accessToken, setAccessToken] = useState('');
-  const [playlistTitle, setPlaylistTitle] = useState('');
-  const [isCreatingPlaylist, setIsCreatingPlaylist] = useState(false);
-  const [playlistProgress, setPlaylistProgress] = useState<{
-    current: number;
-    total: number;
-    status: ProgressStatus;
-  }>({
-    current: 0,
-    total: 0,
-    status: 'creating',
-  });
-  const [playlistResult, setPlaylistResult] = useState<ConversionResult | null>(null);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [activeTab, setActiveTab] = useState('convert');
-  const [matchedSongs, setMatchedSongs] = useState<Set<string>>(new Set());
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [result, setResult] = useState<ConversionResult | null>(null);
+  const [outcomes, setOutcomes] = useState<Record<number, ConversionItem>>({});
+  const [tab, setTab] = useState('convert');
+  const [copied, setCopied] = useState(false);
+  const requestLock = useRef(false);
+  const authVersion = useRef(0);
+  const busy = loading || converting || connecting;
+  const dirty = songs.length > 0 && normalizeGenieUrl(url) !== parsedUrl;
+  const selectedIndices = [...selected].sort((a, b) => a - b);
+  const invalidOverrides = selectedIndices.filter(i => overrides[i]?.trim() && !getYouTubeVideoId(overrides[i]));
+  const step = result ? 3 : songs.length ? 2 : 1;
 
-  const validateUrl = (url: string): boolean => {
-    return url.includes('genie.co.kr');
-  };
-
-  const handleParse = async () => {
-    setError('');
-    setSongs([]);
-    setPlaylistResult(null);
-    setPlaylistTitle('');
-    setMatchedSongs(new Set());
-
-    if (!genieUrl) {
-      setError('지니뮤직 URL을 입력해주세요.');
-      return;
-    }
-
-    if (!validateUrl(genieUrl)) {
-      setError('올바른 지니뮤직 URL을 입력해주세요.');
-      return;
-    }
-
-    setIsLoading(true);
-
+  async function handleParse(event: React.FormEvent) {
+    event.preventDefault();
+    if (requestLock.current) return;
+    const normalized = normalizeGenieUrl(url);
+    if (!normalized) { setError('지니뮤직에서 복사한 전체 링크를 입력해주세요.'); return; }
+    requestLock.current = true;
+    setLoading(true); setError('');
     try {
-      const result = await api.parseGenie(genieUrl);
-      setSongs(result.songs);
-      setPlaylistTitle(result.title || getDefaultPlaylistTitle(result.songs.length));
+      const parsed = await api.parseGenie(normalized);
+      if (!parsed.songs?.length) throw new Error('곡을 찾지 못했어요. 공개된 플레이리스트 링크인지 확인해주세요.');
+      setSongs(parsed.songs); setSelected(new Set(parsed.songs.map((_, i) => i)));
+      setParsedUrl(normalized); setUrl(normalized); setTitle(parsed.title || defaultTitle());
+      setOverrides({}); setOutcomes({}); setResult(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '알 수 없는 오류가 발생했습니다.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+      setError(err instanceof Error ? err.message : '목록을 불러오지 못했어요. 잠시 후 다시 시도해주세요.');
+    } finally { setLoading(false); requestLock.current = false; }
+  }
 
-  const handleConvert = async () => {
-    if (!accessToken) {
-      setError('Google 계정으로 로그인한 뒤 다시 시도해주세요.');
-      return;
-    }
-
-    if (songs.length === 0) {
-      setError('먼저 지니뮤직 플레이리스트를 파싱해주세요.');
-      return;
-    }
-
-    const title = playlistTitle.trim() || getDefaultPlaylistTitle(songs.length);
-
-    setError('');
-    setPlaylistResult(null);
-    setIsCreatingPlaylist(true);
-    setPlaylistProgress({
-      status: 'creating',
-      current: 0,
-      total: songs.length,
-    });
-
+  async function handleConvert() {
+    if (requestLock.current || result) return;
+    if (!accessToken) { setError('Google 계정을 연결하면 선택한 곡을 옮길 수 있어요.'); return; }
+    if (dirty || !selectedIndices.length || selectedIndices.length>200 || invalidOverrides.length) return;
+    requestLock.current = true; setConverting(true); setError('');
+    const chosen = selectedIndices.map(i => ({
+      ...songs[i],
+      ...(overrides[i]?.trim() ? { youtubeUrl: `https://www.youtube.com/watch?v=${getYouTubeVideoId(overrides[i])}` } : {}),
+    }));
     try {
-      const result = await api.convert(genieUrl, title, accessToken, userProfile?.email);
-      setPlaylistResult(result);
-      
-      // userId 업데이트 (변환 시 사용자가 생성/업데이트됨)
-      if (result.userId && userProfile) {
-        setUserProfile({
-          ...userProfile,
-          userId: result.userId,
-        });
-      }
-      
-      // 변환 로그 아이템을 가져와서 매칭된 곡들 표시
-      if (result.logId) {
-        try {
-          const logItems = await api.getConvertLogItems(result.logId);
-          const matched = new Set<string>();
-          logItems.items.forEach((item) => {
-            if (item.is_success === 1 && item.matched_video_id) {
-              matched.add(`${item.song_title}|${item.song_artist}`);
-            }
-          });
-          setMatchedSongs(matched);
-        } catch (err) {
-          console.error('Failed to load log items', err);
-        }
-      }
-      
-      setPlaylistProgress({
-        status: 'completed',
-        current: result.totalCount,
-        total: result.totalCount,
-      });
+      const converted = await api.convert(parsedUrl, title.trim() || defaultTitle(), accessToken, profile?.email, chosen);
+      setResult(converted);
+      const byIndex: Record<number, ConversionItem> = {};
+      converted.items?.forEach(item => { byIndex[selectedIndices[item.songIndex]] = item; });
+      setOutcomes(byIndex);
+      if (converted.userId) setProfile(p => p ? { ...p, userId: converted.userId } : p);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '변환에 실패했습니다.');
-      setPlaylistProgress({
-        status: 'error',
-        current: 0,
-        total: songs.length,
-      });
-    } finally {
-      setIsCreatingPlaylist(false);
-    }
-  };
+      setError(err instanceof Error ? err.message : '옮기기에 실패했어요. 다시 시도하기 전에 YouTube 계정을 확인해주세요.');
+    } finally { setConverting(false); requestLock.current = false; }
+  }
 
-  const fetchUserProfile = async (token: string) => {
+  async function handleLogin(token: string) {
+    const version = ++authVersion.current;
+    setConnecting(true); setError('');
     try {
-      const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        
-        // 백엔드에서 userId 조회
-        let userId: number | undefined;
-        if (data.email) {
-          try {
-            const userData = await api.getUserByEmail(data.email);
-            if (userData) {
-              userId = userData.userId;
-            }
-          } catch (err) {
-            console.error('Failed to fetch user ID', err);
-            // 사용자가 없어도 계속 진행 (첫 로그인일 수 있음)
-          }
-        }
-        
-        setUserProfile({
-          name: data.name || data.given_name || 'Google 사용자',
-          email: data.email,
-          picture: data.picture,
-          userId: userId,
-        });
+      const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) throw new Error('Google 계정 정보를 확인하지 못했어요. 다시 연결해주세요.');
+      const data = await response.json();
+      if (!data.email) throw new Error('Google 이메일 접근을 허용한 뒤 다시 연결해주세요.');
+      let userId: number | undefined;
+      try { if (data.email) userId = (await api.getUserByEmail(data.email))?.userId; } catch { /* First-time account. */ }
+      if (authVersion.current === version) {
+        setProfile({ name: data.name || 'Google 사용자', email: data.email, picture: data.picture, userId });
+        setAccessToken(token);
       }
     } catch (error) {
-      console.error('Failed to load Google profile', error);
-    }
-  };
+      if (authVersion.current === version) setError(error instanceof Error ? error.message : 'Google 연결에 실패했어요. 다시 시도해주세요.');
+    } finally { if (authVersion.current === version) setConnecting(false); }
+  }
 
-  const handleLoginSuccess = (token: string) => {
-    setAccessToken(token);
-    void fetchUserProfile(token);
-  };
+  function reset() {
+    if (busy) return;
+    setSongs([]); setSelected(new Set()); setOverrides({}); setResult(null); setOutcomes({});
+    setUrl(''); setParsedUrl(''); setTitle(''); setError(''); setCopied(false);
+  }
 
-  const handleLogout = () => {
-    setAccessToken('');
-    setUserProfile(null);
-    setPlaylistResult(null);
-    setSongs([]);
-    setError('');
-  };
+  async function copyResult() {
+    if (!result) return;
+    try { await navigator.clipboard.writeText(result.playlistUrl); setCopied(true); }
+    catch { setError('링크를 복사하지 못했어요. YouTube에서 열기를 이용해주세요.'); }
+  }
+
+  const toggle = (index: number) => setSelected(current => {
+    const next = new Set(current); next.has(index) ? next.delete(index) : next.add(index); return next;
+  });
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-purple-50 via-white to-pink-50">
-      <div className="container mx-auto px-4 py-6 max-w-5xl">
-        {/* Header */}
-        <nav className="flex flex-wrap items-center justify-between gap-3 mb-10 rounded-2xl border border-purple-100/70 bg-white/70 px-5 py-4 shadow-sm backdrop-blur">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-purple-500 to-pink-500 text-white shadow-md">
-              <Music className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Genie2YT Enhanced</p>
-              <p className="text-xs text-slate-500">Genie → YouTube 플레이리스트</p>
-            </div>
-          </div>
-          {accessToken && userProfile ? (
-            <UserProfile
-              name={userProfile.name}
-              picture={userProfile.picture}
-              onLogout={handleLogout}
-            />
-          ) : (
-            <LoginButton onLoginSuccess={handleLoginSuccess} isLoggedIn={Boolean(accessToken)} />
-          )}
+    <div className="app-shell">
+      <header className="site-header">
+        <a href="/" className="brand"><span className="brand-icon"><Music2 size={22}/></span><span>Genie2YT<small>나의 음악, 그대로 이어서</small></span></a>
+        <fieldset disabled={busy} aria-busy={connecting}>
+          {accessToken ? <UserProfile name={profile?.name || 'Google 계정 연결됨'} picture={profile?.picture} onLogout={() => {
+            if (busy) return;
+            authVersion.current++; setAccessToken(''); setProfile(null); setTab('convert');
+          }}/> : <LoginButton onLoginSuccess={handleLogin}/>}
+        </fieldset>
+      </header>
+
+      <main className="page-container">
+        <section className="intro">
+          <div className="eyebrow"><span/> GENIE MUSIC → YOUTUBE</div>
+          <h1>좋아하던 노래,<br/><span>새 재생목록에서도.</span></h1>
+          <p>지니 링크 하나로 곡을 불러오고,<br className="mobile-break"/> 원하는 음악만 YouTube로 옮겨보세요.</p>
+        </section>
+
+        <nav className="workspace-tabs" aria-label="작업 공간">
+          {[['convert','음악 옮기기'],['history','변환 이력'],['errors','실패 기록']].map(([id,label]) => (
+            <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} disabled={busy} onClick={() => setTab(id)}>
+              {id === 'convert' ? <ListMusic size={17}/> : <History size={17}/>} {label}
+            </button>
+          ))}
         </nav>
 
-        {/* Main Content */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="convert">
-              <Music className="w-4 h-4 mr-2" />
-              변환
-            </TabsTrigger>
-            <TabsTrigger value="history">
-              <History className="w-4 h-4 mr-2" />
-              이력
-            </TabsTrigger>
-            <TabsTrigger value="errors">
-              <FileX className="w-4 h-4 mr-2" />
-              에러 로그
-            </TabsTrigger>
-          </TabsList>
+        {tab === 'convert' && <>
+          <ol className="steps" aria-label="옮기기 단계">
+            {['링크 불러오기','곡 확인·선택','YouTube로 옮기기'].map((label,i) => <li key={label} className={step >= i+1 ? 'active' : ''} aria-current={step === i+1 ? 'step' : undefined}>
+              <span>{step > i+1 ? <Check size={14}/> : `0${i+1}`}</span>{label}
+            </li>)}
+          </ol>
 
-          <TabsContent value="convert" className="mt-6">
-            <div className="bg-white/90 rounded-2xl shadow-lg p-8 mb-10 border border-purple-100/70">
-              <div className="space-y-6">
-                <div className="space-y-2">
-                  <Label htmlFor="genie-url">지니뮤직 URL</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="genie-url"
-                      type="text"
-                      placeholder="https://www.genie.co.kr/..."
-                      value={genieUrl}
-                      onChange={(e) => setGenieUrl(e.target.value)}
-                      onKeyPress={(e) => {
-                        if (e.key === 'Enter' && !isLoading) {
-                          handleParse();
-                        }
-                      }}
-                      disabled={isLoading}
-                      className="flex-1"
-                    />
-                    <Button onClick={handleParse} disabled={isLoading} className="gap-2 px-8">
-                      {isLoading ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          파싱 중...
-                        </>
-                      ) : (
-                        <>
-                          <Music className="w-4 h-4" />
-                          파싱
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertCircle className="w-4 h-4" />
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-
-                {songs.length > 0 && (
-                  <div className="pt-6 border-t">
-                    <SongList songs={songs} matchedSongs={matchedSongs} />
-                  </div>
-                )}
-
-                {accessToken && songs.length > 0 && (
-                  <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 space-y-4">
-                    <div>
-                      <p className="text-sm font-semibold text-emerald-700">YouTube 플레이리스트 생성</p>
-                    </div>
-
-                    <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-                      <div className="flex-1">
-                        <Label htmlFor="youtube-playlist-title">플레이리스트 제목</Label>
-                        <Input
-                          id="youtube-playlist-title"
-                          type="text"
-                          value={playlistTitle}
-                          onChange={(e) => setPlaylistTitle(e.target.value)}
-                          placeholder="YouTube 플레이리스트 제목"
-                          disabled={isCreatingPlaylist}
-                        />
-                      </div>
-                      <Button
-                        onClick={handleConvert}
-                        disabled={isCreatingPlaylist}
-                        className="gap-2 md:w-60 md:self-end md:ml-4"
-                      >
-                        {isCreatingPlaylist ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            생성 중...
-                          </>
-                        ) : (
-                          <>
-                            <Youtube className="w-4 h-4" />
-                            재생목록 만들기
-                          </>
-                        )}
-                      </Button>
-                    </div>
-
-                    {isCreatingPlaylist && (
-                      <ProgressDisplay
-                        current={playlistProgress.current}
-                        total={playlistProgress.total}
-                        status={playlistProgress.status}
-                      />
-                    )}
-
-                    {playlistResult && (
-                      <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-white p-4">
-                        <p className="font-semibold text-slate-900">
-                          변환이 완료되었습니다! ({playlistResult.successCount}/{playlistResult.totalCount}곡 성공)
-                        </p>
-                        <a
-                          href={playlistResult.playlistUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center justify-center gap-2 rounded-lg px-4 py-3 text-center text-base font-semibold text-white bg-red-600 hover:bg-red-700 transition-colors"
-                        >
-                          <Youtube className="w-5 h-5" />
-                          YouTube에서 열기
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                )}
+          <section className="surface source-panel" aria-labelledby="source-heading">
+            <div className="section-heading"><span className="section-icon"><ListMusic size={20}/></span><div><h2 id="source-heading">어떤 플레이리스트를 옮길까요?</h2><p>지니뮤직의 공유 링크를 붙여넣어주세요. 로그인 없이 목록을 먼저 볼 수 있어요.</p></div></div>
+            <form onSubmit={handleParse}>
+              <label htmlFor="genie-url">지니뮤직 플레이리스트 URL</label>
+              <div className="url-row">
+                <input id="genie-url" type="text" inputMode="url" autoComplete="url" placeholder="https://www.genie.co.kr/…" value={url} onChange={e=>{setUrl(e.target.value);setError('');}} disabled={busy} aria-describedby="url-help" aria-invalid={!!error && !normalizeGenieUrl(url)}/>
+                <button className="primary-button" disabled={busy} type="submit">{loading ? <Loader2 className="spin" size={18}/> : <ArrowRight size={18}/>} {loading ? '목록 불러오는 중' : songs.length ? '다시 불러오기' : '곡 불러오기'}</button>
               </div>
-            </div>
-          </TabsContent>
+              <p id="url-help" className="field-help">지니뮤직 → 내 플레이리스트 → 공유 → 링크 복사</p>
+            </form>
+            {dirty && <p className="notice">링크가 바뀌었어요. 새 목록을 불러온 뒤 옮겨주세요.</p>}
+          </section>
 
-          <TabsContent value="history" className="mt-6">
-            <HistoryView userId={userProfile?.userId} />
-          </TabsContent>
+          {error && <div className="error-notice" role="alert">{error}</div>}
 
-          <TabsContent value="errors" className="mt-6">
-            <ErrorLogView userId={userProfile?.userId} />
-          </TabsContent>
-        </Tabs>
-      </div>
+          {songs.length === 0 && !loading && <div className="empty-guide">
+            <span className="empty-icon"><Music2 size={30}/></span><h2>모아둔 취향을, 다시 찾을 필요 없이</h2>
+            <p>링크를 불러오면 곡 목록이 여기에 나타나요.<br/>옮길 곡을 고르고, 잘못 연결될 영상은 직접 지정할 수 있어요.</p>
+          </div>}
+
+          {songs.length > 0 && <div className="conversion-layout">
+            <section className="surface songs-panel">
+              <SongList key={parsedUrl} songs={songs} selected={selected} onToggle={toggle} onSelectAll={all=>setSelected(all ? new Set(songs.map((_,i)=>i)) : new Set())} overrides={overrides} onOverride={(i,value)=>setOverrides(prev=>({...prev,[i]:value}))} outcomes={outcomes} disabled={busy || !!result}/>
+            </section>
+            <aside className="surface destination-panel" aria-labelledby="destination-heading">
+              <div className="destination-icon"><Youtube size={26}/></div>
+              <h2 id="destination-heading">새 재생목록</h2><p className="muted">YouTube 계정에 비공개로 만들어요.</p>
+              <div className="selection-count"><strong>{selected.size}</strong><span> / {songs.length}곡 선택</span></div>
+              <label htmlFor="playlist-title">재생목록 이름</label>
+              <input id="playlist-title" value={title} maxLength={150} onChange={e=>setTitle(e.target.value)} disabled={busy || !!result} placeholder="나의 새로운 플레이리스트"/>
+              {!accessToken && <div className="connect-hint"><p>곡을 확인했다면 Google 계정을 연결해주세요.</p><LoginButton onLoginSuccess={handleLogin}/></div>}
+              {invalidOverrides.length > 0 && <p className="error-text" role="alert">직접 지정한 영상 링크 {invalidOverrides.length}개를 확인해주세요.</p>}
+              {!selected.size && <p className="notice">옮길 곡을 하나 이상 선택해주세요.</p>}
+              {selected.size>200 && <p className="notice">한 번에 최대 200곡까지 선택해주세요.</p>}
+              {!result && <button type="button" className="primary-button convert-button" onClick={handleConvert} disabled={busy || !accessToken || !selected.size || selected.size>200 || dirty || invalidOverrides.length>0}>
+                {converting ? <Loader2 className="spin" size={18}/> : <Youtube size={18}/>} {converting ? '음악을 옮기는 중' : `${selected.size}곡 옮기기`}
+              </button>}
+              {converting && <div className="conversion-status" role="status"><span className="pulse-dot"/>선택한 곡을 검색하고 추가하고 있어요.<br/><small>완료되면 곡별 결과를 보여드릴게요. 창을 닫지 말아주세요.</small></div>}
+              {result && <div className="result-panel" role="status">
+                {result.successCount ? <CheckCircle2 size={22}/> : <AlertCircle size={22}/>}<h3>{result.successCount ? `${result.successCount}곡을 옮겼어요` : '곡을 옮기지 못했어요'}</h3>
+                <p>{result.failCount ? `${result.failCount}곡은 확인이 필요해요. 목록에서 실패 이유를 확인해주세요.` : '선택한 음악이 새 재생목록에 담겼어요.'}</p>
+                {result.warning && <p className="notice">{result.warning}</p>}
+                <a href={result.playlistUrl} target="_blank" rel="noopener noreferrer" className="primary-button">YouTube에서 열기 <ExternalLink size={16}/></a>
+                <button type="button" className="text-button" onClick={copyResult}>{copied ? '링크를 복사했어요' : '재생목록 링크 복사'}</button>
+                <button type="button" className="text-button" onClick={reset}>다른 목록 옮기기</button>
+              </div>}
+              <p className="privacy-note"><ShieldCheck size={15}/>원본 지니 플레이리스트는 바뀌지 않아요.</p>
+            </aside>
+          </div>}
+        </>}
+        {tab === 'history' && <HistoryView userId={profile?.userId}/>}
+        {tab === 'errors' && <ErrorLogView userId={profile?.userId}/>}
+        <footer className="site-footer">GENIE2YT <span>취향은 그대로, 듣는 곳만 새롭게.</span></footer>
+      </main>
     </div>
   );
 }
-
-
-
-
-
 
